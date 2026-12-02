@@ -620,7 +620,7 @@ export class Tas58xxEqCard extends LitElement {
     .faders {
       display: grid;
       grid-auto-flow: column;
-      grid-auto-columns: minmax(26px, 1fr);
+      grid-auto-columns: minmax(0, 1fr);
       gap: 4px;
       align-items: center;
       overflow-x: auto;
@@ -631,15 +631,21 @@ export class Tas58xxEqCard extends LitElement {
       flex-direction: column;
       align-items: center;
       gap: 6px;
+      min-width: 0;
     }
     .slider-wrap {
+      position: relative;
       height: 140px;
+      width: 100%;
       display: flex;
       align-items: center;
       justify-content: center;
     }
     input[type='range'] {
+      position: absolute;
       width: 130px;
+      height: 20px;
+      margin: 0;
       transform: rotate(-90deg);
       accent-color: var(--primary-color);
       cursor: pointer;
