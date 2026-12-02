@@ -161,9 +161,11 @@ export class Tas58xxEqCard extends LitElement {
 
   private _toggleBypass(): void {
     if (!this._config.bypass_entity) return;
-    this.hass.callService('switch', 'toggle', {
-      entity_id: this._config.bypass_entity,
-    });
+    void this.hass
+      .callService('switch', 'toggle', {
+        entity_id: this._config.bypass_entity,
+      })
+      .catch(() => undefined);
   }
 
   private _setBandGainLocal(idx: number, val: number, displayBands: EqBand[]): void {
@@ -177,13 +179,25 @@ export class Tas58xxEqCard extends LitElement {
     this._localValues = next;
   }
 
+  private _callSetValue(entityId: string, value: number): void {
+    void this.hass
+      .callService('number', 'set_value', {
+        entity_id: entityId,
+        value,
+      })
+      .catch(() => {
+        if (this._localValues[entityId] !== value) return;
+        const next = { ...this._localValues };
+        delete next[entityId];
+        delete this._localTimestamps[entityId];
+        this._localValues = next;
+      });
+  }
+
   private _commitBandGain(idx: number, val: number, displayBands: EqBand[]): void {
     const targets = this._getTargetEntitiesForIndex(idx, displayBands);
     for (const entityId of targets) {
-      this.hass.callService('number', 'set_value', {
-        entity_id: entityId,
-        value: val,
-      });
+      this._callSetValue(entityId, val);
     }
   }
 
@@ -264,10 +278,7 @@ export class Tas58xxEqCard extends LitElement {
 
         optimistic[entityId] = clamped;
         this._localTimestamps[entityId] = now;
-        this.hass.callService('number', 'set_value', {
-          entity_id: entityId,
-          value: clamped,
-        });
+        this._callSetValue(entityId, clamped);
       }
     });
 
@@ -456,6 +467,7 @@ export class Tas58xxEqCard extends LitElement {
                         r="${isDragging ? 7 : 5}"
                         class="eq-node ${isDragging ? 'dragging' : ''}"
                         @pointerdown=${(e: PointerEvent) => this._onNodePointerDown(idx, e)}
+                        @lostpointercapture=${() => this._onSvgPointerUp(displayBands)}
                       />
                     `;
                   })}

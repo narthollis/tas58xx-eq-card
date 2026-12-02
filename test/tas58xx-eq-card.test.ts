@@ -200,6 +200,84 @@ describe('Tas58xxEqCard', () => {
     });
   });
 
+  it('commits and clears drag state when pointer capture is lost', async () => {
+    const callService = vi.fn().mockResolvedValue(undefined);
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    document.body.appendChild(card);
+
+    card.hass = makeHass({ 'number.amp_eq_gain_100hz': '0' }, callService);
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+      show_curve: true,
+    });
+    await card.updateComplete;
+
+    const svgEl = card.shadowRoot!.querySelector<SVGSVGElement>('svg.curve')!;
+    vi.spyOn(svgEl, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      left: 0,
+      right: 600,
+      bottom: 120,
+      width: 600,
+      height: 120,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const node = svgEl.querySelector<SVGCircleElement>('circle.eq-node')!;
+    node.dispatchEvent(makePointerEvent('pointerdown', 60));
+    svgEl.dispatchEvent(makePointerEvent('pointermove', 0));
+    node.dispatchEvent(new Event('lostpointercapture', { bubbles: true }));
+
+    expect(callService).toHaveBeenCalledTimes(1);
+    expect(callService).toHaveBeenCalledWith('number', 'set_value', {
+      entity_id: 'number.amp_eq_gain_100hz',
+      value: 15,
+    });
+
+    svgEl.dispatchEvent(makePointerEvent('pointerup', 0));
+    expect(callService).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back optimistic values when set_value rejects', async () => {
+    const callService = vi.fn().mockRejectedValue(new Error('unavailable'));
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    document.body.appendChild(card);
+
+    card.hass = makeHass({ 'number.amp_eq_gain_100hz': '4' }, callService);
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+    });
+    await card.updateComplete;
+
+    const flatBtn = Array.from(card.shadowRoot!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Flat'
+    )!;
+    flatBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await card.updateComplete;
+
+    let slider =
+      card.shadowRoot!.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(slider.value).toBe('4');
+    expect(card.shadowRoot!.querySelector('.db')?.textContent?.trim()).toBe('+4');
+
+    callService.mockClear();
+    slider.value = '6';
+    slider.dispatchEvent(new Event('input'));
+    await card.updateComplete;
+    slider.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await card.updateComplete;
+
+    slider = card.shadowRoot!.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(slider.value).toBe('4');
+    expect(card.shadowRoot!.querySelector('.db')?.textContent?.trim()).toBe('+4');
+  });
+
   it('commits SVG node drag on pointerup only when moved, and handles bypass inversion', async () => {
     const callService = vi.fn().mockResolvedValue(undefined);
     const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
