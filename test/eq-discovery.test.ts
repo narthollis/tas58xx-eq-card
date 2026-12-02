@@ -29,7 +29,10 @@ describe('isLikelyEqEntity', () => {
   it('matches EQ and frequency-suffixed entities while filtering unrelated numbers', () => {
     expect(isLikelyEqEntity('number.louder_eq_gain_25hz')).toBe(true);
     expect(isLikelyEqEntity('number.amp_bass_1_6khz')).toBe(true);
+    expect(isLikelyEqEntity('number.speaker_equalizer')).toBe(true);
     expect(isLikelyEqEntity('number.speaker_volume')).toBe(false);
+    expect(isLikelyEqEntity('number.speaker_volume_2')).toBe(false);
+    expect(isLikelyEqEntity('number.sequence')).toBe(false);
   });
 });
 

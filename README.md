@@ -13,7 +13,7 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 ## Features
 
 * **Optional Frequency Response Chart:** Off by default for a compact slider-only card. Enable `show_curve: true` (or the Visual Editor toggle) to drag control nodes directly on the curve—sliders and chart stay synchronized in real time.
-* **True Biquad Summed Response:** Models the overlapping acoustic response of all 15 cascading peaking filters (`curve_mode: biquad`), with an optional `spline` mode.
+* **Biquad Summed Response:** Models the overlapping acoustic response of all 15 cascading peaking filters (`curve_mode: biquad`), with an optional `spline` mode.
 * **15-Band Stereo & 30-Band Bi-Amp Support:** Automatically switches to a **L / R / Link** channel bar when `left_prefix` and `right_prefix` are configured (ideal for active 2-way speakers on the Louder Pro).
 * **Hardware A/B Bypass & Reset:** Optional header toggle bound to your ESPHome `switch.*_eq` entity plus a one-tap **Flat** (`0 dB`) reset button.
 * **Built-in & Custom Presets:** Includes *Flat*, *Bass Boost*, *Vocal Clarity*, *Late Night*, and *Loudness*, or define your own curves in YAML.
@@ -146,6 +146,8 @@ bands:
 | `max` | `number` | `15` | Maximum gain in dB. |
 | `step` | `number` | `0.5` | Slider and drag step increment in dB. |
 | `presets` | `list` | Built-in list | Custom list of `{ name, gains }` objects. |
+
+> **Chart axis note:** The frequency response chart keeps each control node aligned with its fader column. For the standard 15-band layout this closely resembles a log-frequency axis; with sparse or irregular manual `bands`, horizontal spacing follows band order rather than a strict log-frequency scale.
 
 ---
 
