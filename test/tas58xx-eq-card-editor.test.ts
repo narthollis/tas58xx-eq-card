@@ -47,6 +47,38 @@ describe('Tas58xxEqCardEditor', () => {
     });
   });
 
+  it('toggles show_curve and omits the key when disabled', async () => {
+    const editor = document.createElement('tas58xx-eq-card-editor') as Tas58xxEqCardEditor;
+    document.body.appendChild(editor);
+
+    const onChange = vi.fn();
+    editor.addEventListener('config-changed', (e: Event) => {
+      onChange((e as CustomEvent).detail.config);
+    });
+
+    editor.hass = makeHass();
+    editor.setConfig({ type: 'custom:tas58xx-eq-card' });
+    await editor.updateComplete;
+
+    const toggle = editor.shadowRoot!.querySelector('ha-switch') as HTMLElement & {
+      checked: boolean;
+    };
+    expect(toggle.checked).toBe(false);
+
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'custom:tas58xx-eq-card',
+      show_curve: true,
+    });
+
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change'));
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'custom:tas58xx-eq-card',
+    });
+  });
+
   it('shows manual bands override notice and ignores invalid q_factor/step or unchanged select', async () => {
     const editor = document.createElement('tas58xx-eq-card-editor') as Tas58xxEqCardEditor;
     document.body.appendChild(editor);

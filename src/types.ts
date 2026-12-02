@@ -29,6 +29,7 @@ export interface Tas58xxEqConfig extends LovelaceCardConfig {
   invert_bypass?: boolean;
   bands?: EqBandConfig[];
   presets?: EqPreset[];
+  show_curve?: boolean;
   curve_mode?: CurveMode;
   q_factor?: number;
   min?: number;

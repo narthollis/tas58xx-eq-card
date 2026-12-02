@@ -65,6 +65,7 @@ export class Tas58xxEqCard extends LitElement {
       min: -15,
       max: 15,
       step: 0.5,
+      show_curve: false,
       curve_mode: 'biquad',
       q_factor: 1.41,
       invert_bypass: false,
@@ -419,7 +420,8 @@ export class Tas58xxEqCard extends LitElement {
           ${displayBands.length === 0
             ? this._renderEmptyState()
             : html`
-                <svg
+                ${this._config.show_curve
+                  ? html`<svg
                   class="curve"
                   viewBox="0 0 ${svgW} ${svgH}"
                   preserveAspectRatio="none"
@@ -457,7 +459,8 @@ export class Tas58xxEqCard extends LitElement {
                       />
                     `;
                   })}
-                </svg>
+                </svg>`
+                  : ''}
 
                 <div class="faders">
                   ${displayBands.map((band, idx) => {
