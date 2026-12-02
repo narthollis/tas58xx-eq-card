@@ -21,16 +21,22 @@ export function discoverBandsByPrefix(entityIds: string[], prefix: string): EqBa
 
   return entityIds
     .filter((id) => id.startsWith(prefix))
-    .map((id) => {
+    .flatMap((id): EqBand[] => {
       const suffix = id.slice(prefix.length);
       const match = suffix.match(FREQ_SUFFIX_REGEX);
-      const raw = match ? parseFloat(match[1].replace('_', '.')) : 0;
-      const freq = match?.[2]?.toLowerCase() === 'khz' ? raw * 1000 : raw;
-      return {
-        entity: id,
-        freq,
-        label: formatFreqLabel(freq),
-      };
+      if (!match) return [];
+
+      const raw = parseFloat(match[1].replace('_', '.'));
+      const freq = match[2]?.toLowerCase() === 'khz' ? raw * 1000 : raw;
+      if (!Number.isFinite(freq) || freq <= 0) return [];
+
+      return [
+        {
+          entity: id,
+          freq,
+          label: formatFreqLabel(freq),
+        },
+      ];
     })
     .sort((a, b) => a.freq - b.freq);
 }

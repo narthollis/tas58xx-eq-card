@@ -135,7 +135,7 @@ bands:
 | `device_prefix` | `string` | — | Entity prefix for 15-band stereo mode (e.g. `number.louder_eq_gain_`). |
 | `left_prefix` | `string` | — | Left channel entity prefix for 30-band bi-amp mode. |
 | `right_prefix` | `string` | — | Right channel entity prefix for 30-band bi-amp mode. |
-| `bands` | `list` | — | Explicit list of `{ entity, freq, label }` objects (overrides prefixes). |
+| `bands` | `list` | — | Explicit list of `{ entity, freq, label }` objects. Cannot be combined with any prefix option. |
 | `title` | `string` | `TAS58xx Graphic EQ` | Card header title. |
 | `bypass_entity` | `string` | — | Optional `switch` entity to toggle hardware DSP EQ on/off. |
 | `invert_bypass` | `boolean` | `false` | Set `true` if `on` on `bypass_entity` means EQ is bypassed. |

@@ -57,4 +57,17 @@ describe('discoverBandsByPrefix', () => {
   it('returns empty array when prefix is empty', () => {
     expect(discoverBandsByPrefix(['number.louder_eq_gain_25hz'], '')).toEqual([]);
   });
+
+  it('ignores prefix matches whose suffix is not a frequency', () => {
+    const entities = [
+      'number.room2_eq_gain_25hz',
+      'number.room2_eq_gain_enabled',
+      'number.room2_eq_gain_',
+      'number.room2_eq_gain_master',
+    ];
+
+    expect(discoverBandsByPrefix(entities, 'number.room2_eq_gain_')).toEqual([
+      { entity: 'number.room2_eq_gain_25hz', freq: 25, label: '25' },
+    ]);
+  });
 });

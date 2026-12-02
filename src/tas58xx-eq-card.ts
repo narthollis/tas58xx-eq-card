@@ -61,6 +61,15 @@ export class Tas58xxEqCard extends LitElement {
       throw new Error('Invalid card configuration.');
     }
 
+    const hasPrefixes = Boolean(
+      config.device_prefix || config.left_prefix || config.right_prefix
+    );
+    if (config.bands?.length && hasPrefixes) {
+      throw new Error(
+        'Use either `bands` or entity prefixes (`device_prefix`, `left_prefix`, `right_prefix`), not both.'
+      );
+    }
+
     this._config = {
       min: -15,
       max: 15,
@@ -101,13 +110,28 @@ export class Tas58xxEqCard extends LitElement {
     return this._discoverByPrefix(this._config.device_prefix ?? '');
   }
 
+  private _findBandAtFrequency(bands: EqBand[], freq: number): EqBand | undefined {
+    return bands.find((band) => Math.abs(band.freq - freq) < 1e-6);
+  }
+
   private _getTargetEntitiesForIndex(idx: number, displayBands: EqBand[]): string[] {
+    const displayBand = displayBands[idx];
     if (!this._isBiAmpMode() || this._activeChannel !== 'link') {
-      return displayBands[idx] ? [displayBands[idx].entity] : [];
+      return displayBand ? [displayBand.entity] : [];
     }
-    const leftBands = this._discoverByPrefix(this._config.left_prefix!);
-    const rightBands = this._discoverByPrefix(this._config.right_prefix!);
-    return [leftBands[idx]?.entity, rightBands[idx]?.entity].filter(Boolean);
+    if (!displayBand) return [];
+
+    const leftBand = this._findBandAtFrequency(
+      this._discoverByPrefix(this._config.left_prefix!),
+      displayBand.freq
+    );
+    const rightBand = this._findBandAtFrequency(
+      this._discoverByPrefix(this._config.right_prefix!),
+      displayBand.freq
+    );
+    return [leftBand?.entity, rightBand?.entity].filter(
+      (entity): entity is string => Boolean(entity)
+    );
   }
 
   private _getBandValue(entityId: string): number {

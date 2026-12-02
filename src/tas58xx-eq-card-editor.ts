@@ -148,43 +148,56 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             this._valueChanged({ title: (e.target as HTMLInputElement).value })}
         ></ha-textfield>
 
-        <!-- Manual bands override notice -->
+        <!-- Manual bands notice -->
         ${this._config.bands?.length
           ? html`
               <div class="notice">
-                Manual <code>bands:</code> (${this._config.bands.length}) configured in YAML. Prefix
-                discovery and channel mode are overridden while <code>bands:</code> is present.
+                Manual <code>bands:</code> (${this._config.bands.length}) configured in YAML.
+                Remove <code>bands:</code> to use entity prefixes; prefix options cannot be
+                combined with manual bands.
               </div>
             `
-          : ''}
-
-        <!-- Channel Mode Switcher -->
-        <div class="mode-row">
-          <span class="label">Channel Mode</span>
-          <div class="segmented">
-            <button
-              type="button"
-              class=${!this._biAmpMode ? 'active' : ''}
-              @click=${() => this._onModeToggle(false)}
-            >
-              15-Band (Stereo)
-            </button>
-            <button
-              type="button"
-              class=${this._biAmpMode ? 'active' : ''}
-              @click=${() => this._onModeToggle(true)}
-            >
-              30-Band (Bi-Amp L/R)
-            </button>
-          </div>
-        </div>
-
-        <!-- Entity Prefix Pickers -->
-        ${!this._biAmpMode
-          ? this._renderPrefixHelper('EQ Band', this._config.device_prefix, 'device_prefix')
           : html`
-              ${this._renderPrefixHelper('Left Channel', this._config.left_prefix, 'left_prefix')}
-              ${this._renderPrefixHelper('Right Channel', this._config.right_prefix, 'right_prefix')}
+              <!-- Channel Mode Switcher -->
+              <div class="mode-row">
+                <span class="label">Channel Mode</span>
+                <div class="segmented">
+                  <button
+                    type="button"
+                    class=${!this._biAmpMode ? 'active' : ''}
+                    @click=${() => this._onModeToggle(false)}
+                  >
+                    15-Band (Stereo)
+                  </button>
+                  <button
+                    type="button"
+                    class=${this._biAmpMode ? 'active' : ''}
+                    @click=${() => this._onModeToggle(true)}
+                  >
+                    30-Band (Bi-Amp L/R)
+                  </button>
+                </div>
+              </div>
+
+              <!-- Entity Prefix Pickers -->
+              ${!this._biAmpMode
+                ? this._renderPrefixHelper(
+                    'EQ Band',
+                    this._config.device_prefix,
+                    'device_prefix'
+                  )
+                : html`
+                    ${this._renderPrefixHelper(
+                      'Left Channel',
+                      this._config.left_prefix,
+                      'left_prefix'
+                    )}
+                    ${this._renderPrefixHelper(
+                      'Right Channel',
+                      this._config.right_prefix,
+                      'right_prefix'
+                    )}
+                  `}
             `}
 
         <!-- Hardware EQ Bypass Switch -->
