@@ -278,6 +278,80 @@ describe('Tas58xxEqCard', () => {
     expect(card.shadowRoot!.querySelector('.db')?.textContent?.trim()).toBe('+4');
   });
 
+  it('rejects configs that combine explicit bands with entity prefixes', () => {
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    const bands = [{ entity: 'number.custom_sub', freq: 40 }];
+
+    expect(() =>
+      card.setConfig({
+        type: 'custom:tas58xx-eq-card',
+        bands,
+        device_prefix: 'number.eq_gain_',
+      })
+    ).toThrow(/not both/);
+
+    expect(() =>
+      card.setConfig({
+        type: 'custom:tas58xx-eq-card',
+        bands,
+        left_prefix: 'number.left_eq_gain_',
+        right_prefix: 'number.right_eq_gain_',
+      })
+    ).toThrow(/not both/);
+  });
+
+  it('pairs Link-mode targets by frequency when channel band sets differ', async () => {
+    const callService = vi.fn().mockResolvedValue(undefined);
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    document.body.appendChild(card);
+
+    card.hass = makeHass(
+      {
+        'number.left_eq_gain_25hz': '0',
+        'number.left_eq_gain_1khz': '0',
+        'number.right_eq_gain_1khz': '0',
+        'number.right_eq_gain_2khz': '0',
+      },
+      callService
+    );
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      left_prefix: 'number.left_eq_gain_',
+      right_prefix: 'number.right_eq_gain_',
+      presets: [{ name: 'Mismatch', gains: [5, 7] }],
+    });
+    await card.updateComplete;
+
+    const linkBtn = Array.from(card.shadowRoot!.querySelectorAll('.ch-btn')).find(
+      (b) => b.textContent?.trim() === 'Link'
+    ) as HTMLButtonElement;
+    linkBtn.click();
+    await card.updateComplete;
+
+    const select = card.shadowRoot!.querySelector<HTMLSelectElement>('select.preset-select')!;
+    select.value = 'Mismatch';
+    select.dispatchEvent(new Event('change'));
+    await card.updateComplete;
+
+    expect(callService).toHaveBeenCalledTimes(3);
+    expect(callService).toHaveBeenCalledWith('number', 'set_value', {
+      entity_id: 'number.left_eq_gain_25hz',
+      value: 5,
+    });
+    expect(callService).toHaveBeenCalledWith('number', 'set_value', {
+      entity_id: 'number.left_eq_gain_1khz',
+      value: 7,
+    });
+    expect(callService).toHaveBeenCalledWith('number', 'set_value', {
+      entity_id: 'number.right_eq_gain_1khz',
+      value: 7,
+    });
+    expect(callService).not.toHaveBeenCalledWith('number', 'set_value', {
+      entity_id: 'number.right_eq_gain_2khz',
+      value: 7,
+    });
+  });
+
   it('commits SVG node drag on pointerup only when moved, and handles bypass inversion', async () => {
     const callService = vi.fn().mockResolvedValue(undefined);
     const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
