@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { HomeAssistant, LovelaceCardEditor, fireEvent } from 'custom-card-helpers';
+import { extractPrefix, isLikelyEqEntity } from './eq-discovery';
 import { CurveMode, Tas58xxEqConfig } from './types';
 
 @customElement('tas58xx-eq-card-editor')
@@ -66,11 +67,8 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
     fireEvent(this, 'config-changed', { config: nextConfig });
   }
 
-  /**
-   * Strips trailing frequency suffix (e.g. "number.louder_eq_gain_25hz" -> "number.louder_eq_gain_")
-   */
   private _extractPrefix(entityId: string): string {
-    return entityId.replace(/\d+(?:[._]\d+)?(k?hz)?$/i, '');
+    return extractPrefix(entityId);
   }
 
   private _onModeToggle(biAmp: boolean): void {
@@ -106,8 +104,7 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
           .hass=${this.hass}
           .label="${label} (pick any band to auto-fill prefix)"
           .includeDomains=${['number']}
-          .entityFilter=${(entity: { entity_id: string }) =>
-            /eq|gain|\d+(?:[._]\d+)?k?hz$/i.test(entity.entity_id)}
+          .entityFilter=${(entity: { entity_id: string }) => isLikelyEqEntity(entity.entity_id)}
           allow-custom-entity
           @value-changed=${(e: CustomEvent) => {
             const picked = e.detail.value as string;

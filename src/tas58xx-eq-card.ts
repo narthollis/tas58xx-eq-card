@@ -1,17 +1,10 @@
 import { LitElement, html, svg, css, PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { HomeAssistant } from 'custom-card-helpers';
+import { discoverBandsByPrefix, extractPrefix, formatFreqLabel } from './eq-discovery';
+import { buildCurvePath, getGainBounds, snapAndClampGain } from './eq-math';
 import { ChannelMode, EqBand, EqPreset, Tas58xxEqConfig } from './types';
 import './tas58xx-eq-card-editor';
-
-interface BiquadCoeffs {
-  b0: number;
-  b1: number;
-  b2: number;
-  a0: number;
-  a1: number;
-  a2: number;
-}
 
 const DEFAULT_PRESETS: EqPreset[] = [
   { name: 'Flat', gains: Array(15).fill(0) },
@@ -41,9 +34,7 @@ export class Tas58xxEqCard extends LitElement {
     const sampleEntity = Object.keys(hass?.states ?? {}).find((id) =>
       /^number\..*eq_gain_\d+/i.test(id)
     );
-    const prefix = sampleEntity
-      ? sampleEntity.replace(/\d+(?:[._]\d+)?(k?hz)?$/i, '')
-      : 'number.louder_eq_gain_';
+    const prefix = sampleEntity ? extractPrefix(sampleEntity) : 'number.louder_eq_gain_';
 
     return {
       title: 'TAS58xx Graphic EQ',
@@ -85,26 +76,8 @@ export class Tas58xxEqCard extends LitElement {
     return Boolean(this._config.left_prefix && this._config.right_prefix);
   }
 
-  private _formatFreqLabel(freq: number): string {
-    return freq >= 1000 ? `${Number((freq / 1000).toFixed(2))}k` : `${freq}`;
-  }
-
   private _discoverByPrefix(prefix: string): EqBand[] {
-    if (!prefix) return [];
-    return Object.keys(this.hass?.states ?? {})
-      .filter((id) => id.startsWith(prefix))
-      .map((id) => {
-        const suffix = id.slice(prefix.length);
-        const match = suffix.match(/(\d+(?:[._]\d+)?)(k?hz)?$/i);
-        const raw = match ? parseFloat(match[1].replace('_', '.')) : 0;
-        const freq = match?.[2]?.toLowerCase() === 'khz' ? raw * 1000 : raw;
-        return {
-          entity: id,
-          freq,
-          label: this._formatFreqLabel(freq),
-        };
-      })
-      .sort((a, b) => a.freq - b.freq);
+    return discoverBandsByPrefix(Object.keys(this.hass?.states ?? {}), prefix);
   }
 
   private _getDisplayBands(): EqBand[] {
@@ -112,7 +85,7 @@ export class Tas58xxEqCard extends LitElement {
       return this._config.bands.map((b) => ({
         entity: b.entity,
         freq: b.freq,
-        label: b.label ?? this._formatFreqLabel(b.freq),
+        label: b.label ?? formatFreqLabel(b.freq),
       }));
     }
 
@@ -150,43 +123,12 @@ export class Tas58xxEqCard extends LitElement {
     return this._config.invert_bypass ? !isOn : isOn;
   }
 
-  private _getGainBounds(): { min: number; max: number; step: number } {
-    const rawMin = Number.isFinite(this._config.min) ? this._config.min! : -15;
-    const rawMax = Number.isFinite(this._config.max) ? this._config.max! : 15;
-    const rawStep = Number.isFinite(this._config.step) ? this._config.step! : 0.5;
-
-    let min = rawMin;
-    let max = rawMax;
-    if (min > max) {
-      [min, max] = [max, min];
-    } else if (min === max) {
-      min = -15;
-      max = 15;
-    }
-
-    const step = rawStep > 0 ? rawStep : 0.5;
-    return { min, max, step };
-  }
-
-  private _decimalPlaces(num: number): number {
-    const str = num.toString().toLowerCase();
-    if (str.includes('e-')) {
-      const [base, exp] = str.split('e-');
-      const frac = base.split('.')[1]?.length ?? 0;
-      return frac + parseInt(exp, 10);
-    }
-    return str.split('.')[1]?.length ?? 0;
+  private _getGainBounds() {
+    return getGainBounds(this._config);
   }
 
   private _snapAndClampGain(rawDb: number): number {
-    const { min, max, step } = this._getGainBounds();
-    const snapped = Math.round(rawDb / step) * step;
-    const clamped = Math.max(min, Math.min(max, snapped));
-    const decimals = Math.min(
-      6,
-      Math.max(this._decimalPlaces(step), this._decimalPlaces(min), this._decimalPlaces(max))
-    );
-    return Number(clamped.toFixed(decimals)) || 0;
+    return snapAndClampGain(rawDb, this._getGainBounds());
   }
 
   protected willUpdate(changedProps: PropertyValues): void {
@@ -259,7 +201,7 @@ export class Tas58xxEqCard extends LitElement {
 
   private _onNodePointerDown(idx: number, e: PointerEvent): void {
     e.preventDefault();
-    (e.target as Element).setPointerCapture(e.pointerId);
+    (e.target as Element).setPointerCapture?.(e.pointerId);
     this._draggingIndex = idx;
     this._dragMoved = false;
   }
@@ -350,124 +292,18 @@ export class Tas58xxEqCard extends LitElement {
 
   // --- Curve Rendering (Biquad Summed vs. Spline) ---
 
-  private _computePeakingCoeffs(
-    f0: number,
-    gainDb: number,
-    q: number,
-    fs = 48000
-  ): BiquadCoeffs | null {
-    if (Math.abs(gainDb) < 0.01 || f0 <= 0 || f0 >= fs / 2) return null;
-
-    const safeQ = Number.isFinite(q) && q > 0 ? q : 1.41;
-    const A = Math.pow(10, gainDb / 40);
-    const w0 = (2 * Math.PI * f0) / fs;
-    const cosW0 = Math.cos(w0);
-    const alpha = Math.sin(w0) / (2 * safeQ);
-
-    return {
-      b0: 1 + alpha * A,
-      b1: -2 * cosW0,
-      b2: 1 - alpha * A,
-      a0: 1 + alpha / A,
-      a1: -2 * cosW0,
-      a2: 1 - alpha / A,
-    };
-  }
-
-  private _evalBiquadDb(f: number, coeffsList: BiquadCoeffs[], fs = 48000): number {
-    if (coeffsList.length === 0) return 0;
-
-    const w = (2 * Math.PI * f) / fs;
-    const cosW = Math.cos(w);
-    const cos2W = Math.cos(2 * w);
-    const sinW = Math.sin(w);
-    const sin2W = Math.sin(2 * w);
-
-    let totalDb = 0;
-    for (const c of coeffsList) {
-      const numRe = c.b0 + c.b1 * cosW + c.b2 * cos2W;
-      const numIm = -(c.b1 * sinW + c.b2 * sin2W);
-      const denRe = c.a0 + c.a1 * cosW + c.a2 * cos2W;
-      const denIm = -(c.a1 * sinW + c.a2 * sin2W);
-
-      const magSq = (numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm);
-      totalDb += 10 * Math.log10(Math.max(magSq, 1e-12));
-    }
-
-    return totalDb;
-  }
-
   private _buildCurvePath(bands: EqBand[], width: number, height: number): string {
-    if (bands.length === 0) return '';
     const { min, max } = this._getGainBounds();
-    const range = max - min || 1;
-
-    if (this._config.curve_mode === 'spline') {
-      const coords = bands.map((b, idx) => {
-        const x = ((idx + 0.5) / bands.length) * width;
-        const val = this._getBandValue(b.entity);
-        const y = height - ((val - min) / range) * height;
-        return { x, y };
-      });
-      let d = `M ${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
-      for (let i = 0; i < coords.length - 1; i++) {
-        const curr = coords[i];
-        const next = coords[i + 1];
-        const midX = ((curr.x + next.x) / 2).toFixed(1);
-        d += ` C ${midX},${curr.y.toFixed(1)} ${midX},${next.y.toFixed(1)} ${next.x.toFixed(1)},${next.y.toFixed(1)}`;
-      }
-      return d;
-    }
-
-    const q = this._config.q_factor ?? 1.41;
-    const coeffsList: BiquadCoeffs[] = [];
-    for (const band of bands) {
-      const coeffs = this._computePeakingCoeffs(band.freq, this._getBandValue(band.entity), q);
-      if (coeffs) coeffsList.push(coeffs);
-    }
-
-    const points: string[] = [];
-
-    if (bands.length === 1) {
-      const f0 = Math.max(20, bands[0].freq);
-      const fLow = Math.max(10, f0 / 4);
-      const fHigh = Math.min(22000, f0 * 4);
-      const logLow = Math.log10(fLow);
-      const logHigh = Math.log10(Math.max(fLow + 1, fHigh));
-      const samples = 40;
-      for (let i = 0; i <= samples; i++) {
-        const t = i / samples;
-        const freq = Math.pow(10, logLow + t * (logHigh - logLow));
-        const totalDb = this._evalBiquadDb(freq, coeffsList);
-        const x = t * width;
-        const y = height - ((totalDb - min) / range) * height;
-        points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-      }
-      return `M ${points.join(' L ')}`;
-    }
-
-    // Piecewise log-frequency interpolation between node column centers so curve peaks align with nodes
-    const samplesPerSegment = Math.max(4, Math.ceil(120 / (bands.length - 1)));
-    for (let seg = 0; seg < bands.length - 1; seg++) {
-      const x0 = ((seg + 0.5) / bands.length) * width;
-      const x1 = ((seg + 1.5) / bands.length) * width;
-      const f0 = Math.max(1, bands[seg].freq);
-      const f1 = Math.max(f0, bands[seg + 1].freq);
-      const logF0 = Math.log10(f0);
-      const logF1 = Math.log10(f1);
-
-      const startStep = seg === 0 ? 0 : 1;
-      for (let s = startStep; s <= samplesPerSegment; s++) {
-        const t = s / samplesPerSegment;
-        const freq = Math.pow(10, logF0 + t * (logF1 - logF0));
-        const totalDb = this._evalBiquadDb(freq, coeffsList);
-        const x = x0 + t * (x1 - x0);
-        const y = height - ((totalDb - min) / range) * height;
-        points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-      }
-    }
-
-    return `M ${points.join(' L ')}`;
+    return buildCurvePath({
+      bands,
+      values: bands.map((b) => this._getBandValue(b.entity)),
+      width,
+      height,
+      min,
+      max,
+      curveMode: this._config.curve_mode ?? 'biquad',
+      qFactor: this._config.q_factor ?? 1.41,
+    });
   }
 
   private _renderEmptyState() {
