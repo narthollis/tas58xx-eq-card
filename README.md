@@ -174,3 +174,9 @@ npm run build   # Produces minified production bundle
 ## License
 
 MIT
+
+## Project Origin & Transparency
+
+This repository was originally scaffolded from an AI chat session (Gemini) and is actively reviewed, refactored, and maintained with AI-assisted workflows.
+Because of that do not assume all existing edge cases have been tested against live hardware.
+
