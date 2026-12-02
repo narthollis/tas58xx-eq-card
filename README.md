@@ -12,7 +12,7 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 
 ## Features
 
-* **Interactive Frequency Response Graph:** Drag control nodes directly on the curve or use the vertical faders—both stay synchronized in real time.
+* **Optional Frequency Response Chart:** Off by default for a compact slider-only card. Enable `show_curve: true` (or the Visual Editor toggle) to drag control nodes directly on the curve—sliders and chart stay synchronized in real time.
 * **True Biquad Summed Response:** Models the overlapping acoustic response of all 15 cascading peaking filters (`curve_mode: biquad`), with an optional `spline` mode.
 * **15-Band Stereo & 30-Band Bi-Amp Support:** Automatically switches to a **L / R / Link** channel bar when `left_prefix` and `right_prefix` are configured (ideal for active 2-way speakers on the Louder Pro).
 * **Hardware A/B Bypass & Reset:** Optional header toggle bound to your ESPHome `switch.*_eq` entity plus a one-tap **Flat** (`0 dB`) reset button.
@@ -129,6 +129,7 @@ bands:
 | `title` | `string` | `TAS58xx Graphic EQ` | Card header title. |
 | `bypass_entity` | `string` | — | Optional `switch` entity to toggle hardware DSP EQ on/off. |
 | `invert_bypass` | `boolean` | `false` | Set `true` if `on` on `bypass_entity` means EQ is bypassed. |
+| `show_curve` | `boolean` | `false` | Show the interactive frequency response chart above the sliders. |
 | `curve_mode` | `string` | `biquad` | `biquad` (summed peaking filter response) or `spline` (direct curve). |
 | `q_factor` | `number` | `1.41` | Filter Q-factor used when `curve_mode` is `biquad`. |
 | `min` | `number` | `-15` | Minimum gain in dB. |

@@ -79,6 +79,30 @@ describe('Tas58xxEqCard', () => {
     );
   });
 
+  it('hides the frequency response chart by default and shows it when enabled', async () => {
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    document.body.appendChild(card);
+
+    card.hass = makeHass({ 'number.amp_eq_gain_100hz': '0' });
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+    });
+    await card.updateComplete;
+
+    expect(card.shadowRoot!.querySelector('svg.curve')).toBeNull();
+    expect(card.shadowRoot!.querySelectorAll('input[type="range"]').length).toBe(1);
+
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+      show_curve: true,
+    });
+    await card.updateComplete;
+
+    expect(card.shadowRoot!.querySelector('svg.curve')).not.toBeNull();
+  });
+
   it('skips redundant service calls when applying presets/flat and reconciles in willUpdate', async () => {
     const callService = vi.fn().mockResolvedValue(undefined);
     const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
@@ -193,6 +217,7 @@ describe('Tas58xxEqCard', () => {
       device_prefix: 'number.amp_eq_gain_',
       bypass_entity: 'switch.amp_eq',
       invert_bypass: true,
+      show_curve: true,
     });
     await card.updateComplete;
 

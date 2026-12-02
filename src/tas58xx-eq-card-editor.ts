@@ -213,6 +213,18 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             `
           : ''}
 
+        <!-- Frequency Response Chart Toggle -->
+        <label class="switch-row">
+          <span>Show Frequency Response Chart</span>
+          <ha-switch
+            .checked=${Boolean(this._config.show_curve)}
+            @change=${(e: Event) =>
+              this._valueChanged({
+                show_curve: (e.target as HTMLInputElement).checked || undefined,
+              })}
+          ></ha-switch>
+        </label>
+
         <!-- Curve & Gain Settings -->
         <div class="grid-2">
           <ha-select
