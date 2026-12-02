@@ -66,13 +66,8 @@ export class Tas58xxEqCard extends LitElement {
   }
 
   public setConfig(config: Tas58xxEqConfig): void {
-    const hasSingle = Boolean(config.bands || config.device_prefix);
-    const hasBiAmp = Boolean(config.left_prefix && config.right_prefix);
-
-    if (!hasSingle && !hasBiAmp) {
-      throw new Error(
-        'Define "device_prefix" (15-band), "left_prefix" + "right_prefix" (30-band bi-amp), or explicit "bands".'
-      );
+    if (!config || typeof config !== 'object') {
+      throw new Error('Invalid card configuration.');
     }
 
     this._config = {
@@ -129,7 +124,7 @@ export class Tas58xxEqCard extends LitElement {
       return this._discoverByPrefix(prefix);
     }
 
-    return this._discoverByPrefix(this._config.device_prefix!);
+    return this._discoverByPrefix(this._config.device_prefix ?? '');
   }
 
   private _getTargetEntitiesForIndex(idx: number, displayBands: EqBand[]): string[] {
@@ -475,6 +470,40 @@ export class Tas58xxEqCard extends LitElement {
     return `M ${points.join(' L ')}`;
   }
 
+  private _renderEmptyState() {
+    const hasLeft = Boolean(this._config.left_prefix);
+    const hasRight = Boolean(this._config.right_prefix);
+
+    if (hasLeft !== hasRight) {
+      return html`
+        <div class="empty-state">
+          Enter both <code>left_prefix</code> and <code>right_prefix</code> for 30-band bi-amp mode.
+        </div>
+      `;
+    }
+
+    if (!this._config.bands?.length && !this._config.device_prefix && !this._isBiAmpMode()) {
+      return html`
+        <div class="empty-state">
+          Configure <code>device_prefix</code>, <code>left_prefix</code> +
+          <code>right_prefix</code>, or explicit <code>bands</code> to get started.
+        </div>
+      `;
+    }
+
+    const target = this._isBiAmpMode()
+      ? this._activeChannel === 'right'
+        ? this._config.right_prefix
+        : this._config.left_prefix
+      : this._config.device_prefix ?? 'bands';
+
+    return html`
+      <div class="empty-state">
+        No EQ band entities matched <code>${target}</code>. Check your prefix or entity availability.
+      </div>
+    `;
+  }
+
   protected render() {
     if (!this.hass || !this._config) return html``;
     const displayBands = this._getDisplayBands();
@@ -552,15 +581,7 @@ export class Tas58xxEqCard extends LitElement {
 
         <div class="card-content ${eqActive ? '' : 'dimmed'}">
           ${displayBands.length === 0
-            ? html`
-                <div class="empty-state">
-                  No EQ band entities matched
-                  ${this._isBiAmpMode()
-                    ? html`<code>${this._activeChannel === 'right' ? this._config.right_prefix : this._config.left_prefix}</code>`
-                    : html`<code>${this._config.device_prefix ?? 'bands'}</code>`}.
-                  Check your prefix or entity availability.
-                </div>
-              `
+            ? this._renderEmptyState()
             : html`
                 <svg
                   class="curve"

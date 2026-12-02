@@ -8,10 +8,47 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
   @property({ attribute: false }) public hass!: HomeAssistant;
   @state() private _config!: Tas58xxEqConfig;
   @state() private _biAmpMode = false;
+  private _draftDevicePrefix = '';
+  private _draftLeftPrefix = '';
+  private _draftRightPrefix = '';
+
+  public connectedCallback(): void {
+    super.connectedCallback();
+    void this._ensureEntityPickerLoaded();
+  }
+
+  private async _ensureEntityPickerLoaded(): Promise<void> {
+    if (customElements.get('ha-entity-picker')) return;
+    const loadHelpers = (
+      window as unknown as {
+        loadCardHelpers?: () => Promise<{
+          createCardElement: (config: { type: string; entities: unknown[] }) => Promise<{
+            constructor?: { getConfigElement?: () => Promise<unknown> };
+          }>;
+        }>;
+      }
+    ).loadCardHelpers;
+    if (!loadHelpers) return;
+    try {
+      const helpers = await loadHelpers();
+      const card = await helpers.createCardElement({ type: 'entities', entities: [] });
+      await card?.constructor?.getConfigElement?.();
+    } catch {
+      // Ignore if HA helper lazy-loading isn't available in this environment
+    }
+  }
 
   public setConfig(config: Tas58xxEqConfig): void {
     this._config = { ...config };
-    this._biAmpMode = Boolean(config.left_prefix || config.right_prefix);
+    if (config.device_prefix !== undefined) this._draftDevicePrefix = config.device_prefix;
+    if (config.left_prefix !== undefined) this._draftLeftPrefix = config.left_prefix;
+    if (config.right_prefix !== undefined) this._draftRightPrefix = config.right_prefix;
+
+    if (config.left_prefix || config.right_prefix) {
+      this._biAmpMode = true;
+    } else if (config.device_prefix) {
+      this._biAmpMode = false;
+    }
   }
 
   private _valueChanged(updates: Partial<Tas58xxEqConfig>): void {
@@ -33,22 +70,27 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
    * Strips trailing frequency suffix (e.g. "number.louder_eq_gain_25hz" -> "number.louder_eq_gain_")
    */
   private _extractPrefix(entityId: string): string {
-    return entityId.replace(/\d+(k?hz)?$/i, '');
+    return entityId.replace(/\d+(?:[._]\d+)?(k?hz)?$/i, '');
   }
 
   private _onModeToggle(biAmp: boolean): void {
+    if (this._biAmpMode === biAmp) return;
     this._biAmpMode = biAmp;
+
     if (biAmp) {
+      this._draftDevicePrefix = this._config.device_prefix ?? this._draftDevicePrefix;
       this._valueChanged({
         device_prefix: undefined,
-        left_prefix: this._config.left_prefix ?? '',
-        right_prefix: this._config.right_prefix ?? '',
+        left_prefix: this._draftLeftPrefix || undefined,
+        right_prefix: this._draftRightPrefix || undefined,
       });
     } else {
+      this._draftLeftPrefix = this._config.left_prefix ?? this._draftLeftPrefix;
+      this._draftRightPrefix = this._config.right_prefix ?? this._draftRightPrefix;
       this._valueChanged({
         left_prefix: undefined,
         right_prefix: undefined,
-        device_prefix: this._config.device_prefix ?? '',
+        device_prefix: this._draftDevicePrefix || undefined,
       });
     }
   }
@@ -64,12 +106,17 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
           .hass=${this.hass}
           .label="${label} (pick any band to auto-fill prefix)"
           .includeDomains=${['number']}
-          .entityFilter=${(entity: { entity_id: string }) => /eq_gain/i.test(entity.entity_id)}
+          .entityFilter=${(entity: { entity_id: string }) =>
+            /eq|gain|\d+(?:[._]\d+)?k?hz$/i.test(entity.entity_id)}
           allow-custom-entity
           @value-changed=${(e: CustomEvent) => {
             const picked = e.detail.value as string;
             if (picked) {
-              this._valueChanged({ [configKey]: this._extractPrefix(picked) });
+              const extracted = this._extractPrefix(picked);
+              if (configKey === 'device_prefix') this._draftDevicePrefix = extracted;
+              else if (configKey === 'left_prefix') this._draftLeftPrefix = extracted;
+              else this._draftRightPrefix = extracted;
+              this._valueChanged({ [configKey]: extracted });
             }
           }}
         ></ha-entity-picker>
@@ -80,6 +127,9 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
           placeholder="number.louder_eq_gain_"
           @input=${(e: Event) => {
             const val = (e.target as HTMLInputElement).value;
+            if (configKey === 'device_prefix') this._draftDevicePrefix = val;
+            else if (configKey === 'left_prefix') this._draftLeftPrefix = val;
+            else this._draftRightPrefix = val;
             this._valueChanged({ [configKey]: val });
           }}
         ></ha-textfield>
@@ -100,6 +150,16 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
           @input=${(e: Event) =>
             this._valueChanged({ title: (e.target as HTMLInputElement).value })}
         ></ha-textfield>
+
+        <!-- Manual bands override notice -->
+        ${this._config.bands?.length
+          ? html`
+              <div class="notice">
+                Manual <code>bands:</code> (${this._config.bands.length}) configured in YAML. Prefix
+                discovery and channel mode are overridden while <code>bands:</code> is present.
+              </div>
+            `
+          : ''}
 
         <!-- Channel Mode Switcher -->
         <div class="mode-row">
@@ -163,7 +223,10 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             .value=${this._config.curve_mode ?? 'biquad'}
             @selected=${(e: CustomEvent) => {
               const val = (e.target as HTMLSelectElement).value as CurveMode;
-              if (val) this._valueChanged({ curve_mode: val });
+              const current = this._config.curve_mode ?? 'biquad';
+              if (val && val !== current) {
+                this._valueChanged({ curve_mode: val });
+              }
             }}
             @closed=${(e: Event) => e.stopPropagation()}
           >
@@ -180,7 +243,7 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             .value=${String(this._config.q_factor ?? 1.41)}
             @input=${(e: Event) => {
               const val = parseFloat((e.target as HTMLInputElement).value);
-              if (!Number.isNaN(val)) this._valueChanged({ q_factor: val });
+              if (Number.isFinite(val) && val > 0) this._valueChanged({ q_factor: val });
             }}
           ></ha-textfield>
         </div>
@@ -192,7 +255,7 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             .value=${String(this._config.min ?? -15)}
             @input=${(e: Event) => {
               const val = parseFloat((e.target as HTMLInputElement).value);
-              if (!Number.isNaN(val)) this._valueChanged({ min: val });
+              if (Number.isFinite(val)) this._valueChanged({ min: val });
             }}
           ></ha-textfield>
 
@@ -202,7 +265,7 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             .value=${String(this._config.max ?? 15)}
             @input=${(e: Event) => {
               const val = parseFloat((e.target as HTMLInputElement).value);
-              if (!Number.isNaN(val)) this._valueChanged({ max: val });
+              if (Number.isFinite(val)) this._valueChanged({ max: val });
             }}
           ></ha-textfield>
 
@@ -210,10 +273,11 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             label="Step dB"
             type="number"
             step="0.1"
+            min="0.05"
             .value=${String(this._config.step ?? 0.5)}
             @input=${(e: Event) => {
               const val = parseFloat((e.target as HTMLInputElement).value);
-              if (!Number.isNaN(val)) this._valueChanged({ step: val });
+              if (Number.isFinite(val) && val > 0) this._valueChanged({ step: val });
             }}
           ></ha-textfield>
         </div>
@@ -287,6 +351,14 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
       margin: 0;
       font-size: 12px;
       color: var(--secondary-text-color);
+    }
+    .notice {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border-left: 3px solid var(--info-color, var(--primary-color));
+      background: var(--secondary-background-color);
+      font-size: 12px;
+      color: var(--primary-text-color);
     }
   `;
 }
