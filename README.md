@@ -19,6 +19,16 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 * **Built-in & Custom Presets:** Includes *Flat*, *Bass Boost*, *Vocal Clarity*, *Late Night*, and *Loudness*, or define your own curves in YAML.
 * **Visual Card Editor:** Auto-discovers your device prefix by picking any single EQ band entity in the UI.
 
+## Screenshots
+
+Default compact fader-only layout:
+
+![TAS58xx EQ card showing the band faders](docs/screenshots/faders-only.png)
+
+With the optional frequency response chart enabled:
+
+![TAS58xx EQ card showing the band faders and frequency response chart](docs/screenshots/faders-and-chart.png)
+
 ---
 
 ## Installation
