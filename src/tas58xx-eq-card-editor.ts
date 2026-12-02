@@ -1,23 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { HomeAssistant, LovelaceCardEditor, fireEvent } from 'custom-card-helpers';
-
-export interface Tas58xxEqConfig {
-  type: string;
-  title?: string;
-  device_prefix?: string;
-  left_prefix?: string;
-  right_prefix?: string;
-  bypass_entity?: string;
-  invert_bypass?: boolean;
-  curve_mode?: 'biquad' | 'spline';
-  q_factor?: number;
-  min?: number;
-  max?: number;
-  step?: number;
-  presets?: Array<{ name: string; gains: number[] | Record<number, number> }>;
-  bands?: Array<{ entity: string; freq: number; label?: string }>;
-}
+import { CurveMode, Tas58xxEqConfig } from './types';
 
 @customElement('tas58xx-eq-card-editor')
 export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEditor {
@@ -178,7 +162,7 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             label="Curve Style"
             .value=${this._config.curve_mode ?? 'biquad'}
             @selected=${(e: CustomEvent) => {
-              const val = (e.target as HTMLSelectElement).value as 'biquad' | 'spline';
+              const val = (e.target as HTMLSelectElement).value as CurveMode;
               if (val) this._valueChanged({ curve_mode: val });
             }}
             @closed=${(e: Event) => e.stopPropagation()}

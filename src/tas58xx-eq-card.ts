@@ -1,35 +1,16 @@
 import { LitElement, html, svg, css, PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { HomeAssistant, LovelaceCardConfig } from 'custom-card-helpers';
+import { HomeAssistant } from 'custom-card-helpers';
+import { ChannelMode, EqBand, EqPreset, Tas58xxEqConfig } from './types';
 import './tas58xx-eq-card-editor';
 
-interface EqBand {
-  entity: string;
-  freq: number;
-  label: string;
-}
-
-interface EqPreset {
-  name: string;
-  gains: number[] | Record<number, number>;
-}
-
-type ChannelMode = 'left' | 'right' | 'link';
-
-interface Tas58xxEqConfig extends LovelaceCardConfig {
-  title?: string;
-  device_prefix?: string;       // Standard 15-band prefix, e.g. "number.louder_eq_gain_"
-  left_prefix?: string;         // Bi-amp Left prefix, e.g. "number.louder_pro_left_eq_gain_"
-  right_prefix?: string;        // Bi-amp Right prefix, e.g. "number.louder_pro_right_eq_gain_"
-  bypass_entity?: string;       // e.g. "switch.louder_pro_eq"
-  invert_bypass?: boolean;
-  bands?: Array<{ entity: string; freq: number; label?: string }>;
-  presets?: EqPreset[];
-  curve_mode?: 'biquad' | 'spline';
-  q_factor?: number;
-  min?: number;
-  max?: number;
-  step?: number;
+interface BiquadCoeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a0: number;
+  a1: number;
+  a2: number;
 }
 
 const DEFAULT_PRESETS: EqPreset[] = [
@@ -46,25 +27,41 @@ export class Tas58xxEqCard extends LitElement {
   @state() private _config!: Tas58xxEqConfig;
   @state() private _localValues: Record<string, number> = {};
   @state() private _selectedPreset = '';
-  @state() private _draggingFreq: number | null = null;
+  @state() private _draggingIndex: number | null = null;
   @state() private _activeChannel: ChannelMode = 'left';
+  private _dragMoved = false;
+  private _localTimestamps: Record<string, number> = {};
+  private readonly _clipId = `eq-clip-${Math.random().toString(36).slice(2, 9)}`;
 
   public static getConfigElement(): HTMLElement {
     return document.createElement('tas58xx-eq-card-editor');
   }
 
   public static getStubConfig(hass: HomeAssistant): Partial<Tas58xxEqConfig> {
-    const sampleEntity = Object.keys(hass.states).find((id) =>
+    const sampleEntity = Object.keys(hass?.states ?? {}).find((id) =>
       /^number\..*eq_gain_\d+/i.test(id)
     );
     const prefix = sampleEntity
-      ? sampleEntity.replace(/\d+(k?hz)?$/i, '')
+      ? sampleEntity.replace(/\d+(?:[._]\d+)?(k?hz)?$/i, '')
       : 'number.louder_eq_gain_';
 
     return {
       title: 'TAS58xx Graphic EQ',
       device_prefix: prefix,
       curve_mode: 'biquad',
+    };
+  }
+
+  public getCardSize(): number {
+    return 7;
+  }
+
+  public getGridOptions() {
+    return {
+      columns: 12,
+      min_columns: 6,
+      rows: 6,
+      min_rows: 5,
     };
   }
 
@@ -93,17 +90,23 @@ export class Tas58xxEqCard extends LitElement {
     return Boolean(this._config.left_prefix && this._config.right_prefix);
   }
 
+  private _formatFreqLabel(freq: number): string {
+    return freq >= 1000 ? `${Number((freq / 1000).toFixed(2))}k` : `${freq}`;
+  }
+
   private _discoverByPrefix(prefix: string): EqBand[] {
-    return Object.keys(this.hass.states)
+    if (!prefix) return [];
+    return Object.keys(this.hass?.states ?? {})
       .filter((id) => id.startsWith(prefix))
       .map((id) => {
-        const match = id.match(/(\d+)(k?hz)?$/i);
-        const raw = match ? parseInt(match[1], 10) : 0;
+        const suffix = id.slice(prefix.length);
+        const match = suffix.match(/(\d+(?:[._]\d+)?)(k?hz)?$/i);
+        const raw = match ? parseFloat(match[1].replace('_', '.')) : 0;
         const freq = match?.[2]?.toLowerCase() === 'khz' ? raw * 1000 : raw;
         return {
           entity: id,
           freq,
-          label: freq >= 1000 ? `${freq / 1000}k` : `${freq}`,
+          label: this._formatFreqLabel(freq),
         };
       })
       .sort((a, b) => a.freq - b.freq);
@@ -114,7 +117,7 @@ export class Tas58xxEqCard extends LitElement {
       return this._config.bands.map((b) => ({
         entity: b.entity,
         freq: b.freq,
-        label: b.label ?? (b.freq >= 1000 ? `${b.freq / 1000}k` : `${b.freq}`),
+        label: b.label ?? this._formatFreqLabel(b.freq),
       }));
     }
 
@@ -152,13 +155,68 @@ export class Tas58xxEqCard extends LitElement {
     return this._config.invert_bypass ? !isOn : isOn;
   }
 
-  protected updated(changedProps: PropertyValues): void {
-    if (changedProps.has('hass') && Object.keys(this._localValues).length > 0) {
-      const next = { ...this._localValues };
-      for (const [id, localVal] of Object.entries(next)) {
-        const haVal = parseFloat(this.hass?.states[id]?.state ?? '');
-        if (haVal === localVal) delete next[id];
+  private _getGainBounds(): { min: number; max: number; step: number } {
+    const rawMin = Number.isFinite(this._config.min) ? this._config.min! : -15;
+    const rawMax = Number.isFinite(this._config.max) ? this._config.max! : 15;
+    const rawStep = Number.isFinite(this._config.step) ? this._config.step! : 0.5;
+
+    let min = rawMin;
+    let max = rawMax;
+    if (min > max) {
+      [min, max] = [max, min];
+    } else if (min === max) {
+      min = -15;
+      max = 15;
+    }
+
+    const step = rawStep > 0 ? rawStep : 0.5;
+    return { min, max, step };
+  }
+
+  private _decimalPlaces(num: number): number {
+    const str = num.toString().toLowerCase();
+    if (str.includes('e-')) {
+      const [base, exp] = str.split('e-');
+      const frac = base.split('.')[1]?.length ?? 0;
+      return frac + parseInt(exp, 10);
+    }
+    return str.split('.')[1]?.length ?? 0;
+  }
+
+  private _snapAndClampGain(rawDb: number): number {
+    const { min, max, step } = this._getGainBounds();
+    const snapped = Math.round(rawDb / step) * step;
+    const clamped = Math.max(min, Math.min(max, snapped));
+    const decimals = Math.min(
+      6,
+      Math.max(this._decimalPlaces(step), this._decimalPlaces(min), this._decimalPlaces(max))
+    );
+    return Number(clamped.toFixed(decimals)) || 0;
+  }
+
+  protected willUpdate(changedProps: PropertyValues): void {
+    if (!changedProps.has('hass') || Object.keys(this._localValues).length === 0) {
+      return;
+    }
+
+    const now = Date.now();
+    const isDragging = this._draggingIndex !== null;
+    const next = { ...this._localValues };
+    let changed = false;
+
+    for (const [id, localVal] of Object.entries(next)) {
+      const haVal = parseFloat(this.hass?.states[id]?.state ?? '');
+      const converged = !Number.isNaN(haVal) && Math.abs(haVal - localVal) < 1e-4;
+      const expired = !isDragging && now - (this._localTimestamps[id] ?? 0) > 5000;
+
+      if (converged || expired) {
+        delete next[id];
+        delete this._localTimestamps[id];
+        changed = true;
       }
+    }
+
+    if (changed) {
       this._localValues = next;
     }
   }
@@ -173,8 +231,10 @@ export class Tas58xxEqCard extends LitElement {
   private _setBandGainLocal(idx: number, val: number, displayBands: EqBand[]): void {
     const targets = this._getTargetEntitiesForIndex(idx, displayBands);
     const next = { ...this._localValues };
+    const now = Date.now();
     for (const entityId of targets) {
       next[entityId] = val;
+      this._localTimestamps[entityId] = now;
     }
     this._localValues = next;
   }
@@ -202,37 +262,42 @@ export class Tas58xxEqCard extends LitElement {
 
   // --- SVG Node Dragging ---
 
-  private _onNodePointerDown(freq: number, e: PointerEvent): void {
+  private _onNodePointerDown(idx: number, e: PointerEvent): void {
     e.preventDefault();
     (e.target as Element).setPointerCapture(e.pointerId);
-    this._draggingFreq = freq;
-    this._selectedPreset = '';
+    this._draggingIndex = idx;
+    this._dragMoved = false;
   }
 
   private _onSvgPointerMove(displayBands: EqBand[], e: PointerEvent): void {
-    if (this._draggingFreq === null) return;
-    const idx = displayBands.findIndex((b) => b.freq === this._draggingFreq);
-    if (idx === -1) return;
+    if (this._draggingIndex === null) return;
+    const idx = this._draggingIndex;
+    if (idx < 0 || idx >= displayBands.length) return;
 
     const svgEl = e.currentTarget as SVGSVGElement;
     const rect = svgEl.getBoundingClientRect();
-    const min = this._config.min ?? -15;
-    const max = this._config.max ?? 15;
-    const step = this._config.step ?? 0.5;
+    if (rect.height <= 0) return;
 
+    const { min, max } = this._getGainBounds();
     const ratio = 1 - Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     const rawDb = min + ratio * (max - min);
-    const snappedDb = Math.round(rawDb / step) * step;
+    const snappedDb = this._snapAndClampGain(rawDb);
 
-    this._setBandGainLocal(idx, snappedDb, displayBands);
+    if (snappedDb !== this._getBandValue(displayBands[idx].entity)) {
+      this._dragMoved = true;
+      this._selectedPreset = '';
+      this._setBandGainLocal(idx, snappedDb, displayBands);
+    }
   }
 
   private _onSvgPointerUp(displayBands: EqBand[]): void {
-    if (this._draggingFreq === null) return;
-    const idx = displayBands.findIndex((b) => b.freq === this._draggingFreq);
-    this._draggingFreq = null;
+    if (this._draggingIndex === null) return;
+    const idx = this._draggingIndex;
+    const moved = this._dragMoved;
+    this._draggingIndex = null;
+    this._dragMoved = false;
 
-    if (idx !== -1) {
+    if (moved && idx >= 0 && idx < displayBands.length) {
       const finalVal = this._getBandValue(displayBands[idx].entity);
       this._commitBandGain(idx, finalVal, displayBands);
     }
@@ -241,16 +306,26 @@ export class Tas58xxEqCard extends LitElement {
   // --- Presets & Reset ---
 
   private _applyGains(displayBands: EqBand[], getGain: (band: EqBand, idx: number) => number): void {
-    const min = this._config.min ?? -15;
-    const max = this._config.max ?? 15;
+    const { min, max } = this._getGainBounds();
     const optimistic: Record<string, number> = { ...this._localValues };
+    const now = Date.now();
 
     displayBands.forEach((band, idx) => {
       const clamped = Math.max(min, Math.min(max, getGain(band, idx)));
       const targets = this._getTargetEntitiesForIndex(idx, displayBands);
 
       for (const entityId of targets) {
+        const haVal = parseFloat(this.hass?.states[entityId]?.state ?? '');
+        const alreadyAtTarget = !Number.isNaN(haVal) && Math.abs(haVal - clamped) < 1e-4;
+
+        if (alreadyAtTarget) {
+          delete optimistic[entityId];
+          delete this._localTimestamps[entityId];
+          continue;
+        }
+
         optimistic[entityId] = clamped;
+        this._localTimestamps[entityId] = now;
         this.hass.callService('number', 'set_value', {
           entity_id: entityId,
           value: clamped,
@@ -280,19 +355,32 @@ export class Tas58xxEqCard extends LitElement {
 
   // --- Curve Rendering (Biquad Summed vs. Spline) ---
 
-  private _peakingBandDb(f: number, f0: number, gainDb: number, q: number, fs = 48000): number {
-    if (Math.abs(gainDb) < 0.01 || f0 <= 0) return 0;
+  private _computePeakingCoeffs(
+    f0: number,
+    gainDb: number,
+    q: number,
+    fs = 48000
+  ): BiquadCoeffs | null {
+    if (Math.abs(gainDb) < 0.01 || f0 <= 0 || f0 >= fs / 2) return null;
 
+    const safeQ = Number.isFinite(q) && q > 0 ? q : 1.41;
     const A = Math.pow(10, gainDb / 40);
     const w0 = (2 * Math.PI * f0) / fs;
-    const alpha = Math.sin(w0) / (2 * q);
+    const cosW0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * safeQ);
 
-    const b0 = 1 + alpha * A;
-    const b1 = -2 * Math.cos(w0);
-    const b2 = 1 - alpha * A;
-    const a0 = 1 + alpha / A;
-    const a1 = -2 * Math.cos(w0);
-    const a2 = 1 - alpha / A;
+    return {
+      b0: 1 + alpha * A,
+      b1: -2 * cosW0,
+      b2: 1 - alpha * A,
+      a0: 1 + alpha / A,
+      a1: -2 * cosW0,
+      a2: 1 - alpha / A,
+    };
+  }
+
+  private _evalBiquadDb(f: number, coeffsList: BiquadCoeffs[], fs = 48000): number {
+    if (coeffsList.length === 0) return 0;
 
     const w = (2 * Math.PI * f) / fs;
     const cosW = Math.cos(w);
@@ -300,19 +388,23 @@ export class Tas58xxEqCard extends LitElement {
     const sinW = Math.sin(w);
     const sin2W = Math.sin(2 * w);
 
-    const numRe = b0 + b1 * cosW + b2 * cos2W;
-    const numIm = -(b1 * sinW + b2 * sin2W);
-    const denRe = a0 + a1 * cosW + a2 * cos2W;
-    const denIm = -(a1 * sinW + a2 * sin2W);
+    let totalDb = 0;
+    for (const c of coeffsList) {
+      const numRe = c.b0 + c.b1 * cosW + c.b2 * cos2W;
+      const numIm = -(c.b1 * sinW + c.b2 * sin2W);
+      const denRe = c.a0 + c.a1 * cosW + c.a2 * cos2W;
+      const denIm = -(c.a1 * sinW + c.a2 * sin2W);
 
-    const magSq = (numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm);
-    return 10 * Math.log10(Math.max(magSq, 1e-12));
+      const magSq = (numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm);
+      totalDb += 10 * Math.log10(Math.max(magSq, 1e-12));
+    }
+
+    return totalDb;
   }
 
   private _buildCurvePath(bands: EqBand[], width: number, height: number): string {
     if (bands.length === 0) return '';
-    const min = this._config.min ?? -15;
-    const max = this._config.max ?? 15;
+    const { min, max } = this._getGainBounds();
     const range = max - min || 1;
 
     if (this._config.curve_mode === 'spline') {
@@ -333,26 +425,51 @@ export class Tas58xxEqCard extends LitElement {
     }
 
     const q = this._config.q_factor ?? 1.41;
-    const fMin = Math.max(20, bands[0].freq);
-    const fMax = Math.max(fMin + 1, bands[bands.length - 1].freq);
-    const logMin = Math.log10(fMin);
-    const logMax = Math.log10(fMax);
+    const coeffsList: BiquadCoeffs[] = [];
+    for (const band of bands) {
+      const coeffs = this._computePeakingCoeffs(band.freq, this._getBandValue(band.entity), q);
+      if (coeffs) coeffsList.push(coeffs);
+    }
 
-    const samples = 120;
-    const padX = (0.5 / bands.length) * width;
-    const usableW = width - padX * 2;
     const points: string[] = [];
 
-    for (let i = 0; i <= samples; i++) {
-      const t = i / samples;
-      const freq = Math.pow(10, logMin + t * (logMax - logMin));
-      let totalDb = 0;
-      for (const band of bands) {
-        totalDb += this._peakingBandDb(freq, band.freq, this._getBandValue(band.entity), q);
+    if (bands.length === 1) {
+      const f0 = Math.max(20, bands[0].freq);
+      const fLow = Math.max(10, f0 / 4);
+      const fHigh = Math.min(22000, f0 * 4);
+      const logLow = Math.log10(fLow);
+      const logHigh = Math.log10(Math.max(fLow + 1, fHigh));
+      const samples = 40;
+      for (let i = 0; i <= samples; i++) {
+        const t = i / samples;
+        const freq = Math.pow(10, logLow + t * (logHigh - logLow));
+        const totalDb = this._evalBiquadDb(freq, coeffsList);
+        const x = t * width;
+        const y = height - ((totalDb - min) / range) * height;
+        points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
       }
-      const x = padX + t * usableW;
-      const y = height - ((totalDb - min) / range) * height;
-      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      return `M ${points.join(' L ')}`;
+    }
+
+    // Piecewise log-frequency interpolation between node column centers so curve peaks align with nodes
+    const samplesPerSegment = Math.max(4, Math.ceil(120 / (bands.length - 1)));
+    for (let seg = 0; seg < bands.length - 1; seg++) {
+      const x0 = ((seg + 0.5) / bands.length) * width;
+      const x1 = ((seg + 1.5) / bands.length) * width;
+      const f0 = Math.max(1, bands[seg].freq);
+      const f1 = Math.max(f0, bands[seg + 1].freq);
+      const logF0 = Math.log10(f0);
+      const logF1 = Math.log10(f1);
+
+      const startStep = seg === 0 ? 0 : 1;
+      for (let s = startStep; s <= samplesPerSegment; s++) {
+        const t = s / samplesPerSegment;
+        const freq = Math.pow(10, logF0 + t * (logF1 - logF0));
+        const totalDb = this._evalBiquadDb(freq, coeffsList);
+        const x = x0 + t * (x1 - x0);
+        const y = height - ((totalDb - min) / range) * height;
+        points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
     }
 
     return `M ${points.join(' L ')}`;
@@ -363,11 +480,10 @@ export class Tas58xxEqCard extends LitElement {
     const displayBands = this._getDisplayBands();
     const presets = this._config.presets?.length ? this._config.presets : DEFAULT_PRESETS;
     const eqActive = this._isEqActive();
-    const min = this._config.min ?? -15;
-    const max = this._config.max ?? 15;
-    const step = this._config.step ?? 0.5;
+    const { min, max, step } = this._getGainBounds();
     const svgW = 600;
     const svgH = 120;
+    const zeroY = svgH - ((0 - min) / (max - min || 1)) * svgH;
 
     return html`
       <ha-card>
@@ -381,7 +497,13 @@ export class Tas58xxEqCard extends LitElement {
                       (ch) => html`
                         <button
                           class="ch-btn ${this._activeChannel === ch ? 'active' : ''}"
-                          @click=${() => (this._activeChannel = ch)}
+                          aria-pressed=${this._activeChannel === ch}
+                          @click=${() => {
+                            if (this._activeChannel !== ch) {
+                              this._activeChannel = ch;
+                              this._selectedPreset = '';
+                            }
+                          }}
                         >
                           ${ch === 'left' ? 'L' : ch === 'right' ? 'R' : 'Link'}
                         </button>
@@ -397,15 +519,19 @@ export class Tas58xxEqCard extends LitElement {
               class="preset-select"
               aria-label="EQ Preset"
               .value=${this._selectedPreset}
+              ?disabled=${displayBands.length === 0}
               @change=${(e: Event) => this._onPresetSelect(displayBands, presets, e)}
             >
-              <option value="" disabled ?selected=${!this._selectedPreset}>Presets...</option>
-              ${presets.map(
-                (p) => html`<option value=${p.name} ?selected=${this._selectedPreset === p.name}>${p.name}</option>`
-              )}
+              <option value="" disabled>Presets...</option>
+              ${presets.map((p) => html`<option value=${p.name}>${p.name}</option>`)}
             </select>
 
-            <button class="btn" @click=${() => this._resetFlat(displayBands)} title="Set all bands to 0 dB">
+            <button
+              class="btn"
+              ?disabled=${displayBands.length === 0}
+              @click=${() => this._resetFlat(displayBands)}
+              title="Set all bands to 0 dB"
+            >
               Flat
             </button>
 
@@ -413,6 +539,7 @@ export class Tas58xxEqCard extends LitElement {
               ? html`
                   <button
                     class="btn bypass ${eqActive ? 'active' : 'bypassed'}"
+                    aria-pressed=${eqActive}
                     @click=${this._toggleBypass}
                     title="Toggle hardware DSP EQ bypass"
                   >
@@ -424,57 +551,81 @@ export class Tas58xxEqCard extends LitElement {
         </div>
 
         <div class="card-content ${eqActive ? '' : 'dimmed'}">
-          <svg
-            class="curve"
-            viewBox="0 0 ${svgW} ${svgH}"
-            preserveAspectRatio="none"
-            @pointermove=${(e: PointerEvent) => this._onSvgPointerMove(displayBands, e)}
-            @pointerup=${() => this._onSvgPointerUp(displayBands)}
-            @pointercancel=${() => this._onSvgPointerUp(displayBands)}
-          >
-            <line x1="0" y1="${svgH / 2}" x2="${svgW}" y2="${svgH / 2}" class="zero-line" />
-            <path d="${this._buildCurvePath(displayBands, svgW, svgH)}" class="eq-path" />
-
-            ${displayBands.map((band, idx) => {
-              const cx = ((idx + 0.5) / displayBands.length) * svgW;
-              const val = this._getBandValue(band.entity);
-              const cy = svgH - ((val - min) / (max - min || 1)) * svgH;
-              const isDragging = this._draggingFreq === band.freq;
-
-              return svg`
-                <circle
-                  cx="${cx}"
-                  cy="${cy}"
-                  r="${isDragging ? 7 : 5}"
-                  class="eq-node ${isDragging ? 'dragging' : ''}"
-                  @pointerdown=${(e: PointerEvent) => this._onNodePointerDown(band.freq, e)}
-                />
-              `;
-            })}
-          </svg>
-
-          <div class="faders">
-            ${displayBands.map((band, idx) => {
-              const val = this._getBandValue(band.entity);
-              return html`
-                <div class="band">
-                  <span class="db">${val > 0 ? `+${val}` : val}</span>
-                  <div class="slider-wrap">
-                    <input
-                      type="range"
-                      min="${min}"
-                      max="${max}"
-                      step="${step}"
-                      .value="${String(val)}"
-                      @input=${(e: Event) => this._onInput(idx, displayBands, e)}
-                      @change=${(e: Event) => this._onChange(idx, displayBands, e)}
-                    />
-                  </div>
-                  <span class="freq">${band.label}</span>
+          ${displayBands.length === 0
+            ? html`
+                <div class="empty-state">
+                  No EQ band entities matched
+                  ${this._isBiAmpMode()
+                    ? html`<code>${this._activeChannel === 'right' ? this._config.right_prefix : this._config.left_prefix}</code>`
+                    : html`<code>${this._config.device_prefix ?? 'bands'}</code>`}.
+                  Check your prefix or entity availability.
                 </div>
-              `;
-            })}
-          </div>
+              `
+            : html`
+                <svg
+                  class="curve"
+                  viewBox="0 0 ${svgW} ${svgH}"
+                  preserveAspectRatio="none"
+                  @pointermove=${(e: PointerEvent) => this._onSvgPointerMove(displayBands, e)}
+                  @pointerup=${() => this._onSvgPointerUp(displayBands)}
+                  @pointercancel=${() => this._onSvgPointerUp(displayBands)}
+                >
+                  <defs>
+                    <clipPath id="${this._clipId}">
+                      <rect x="0" y="0" width="${svgW}" height="${svgH}" />
+                    </clipPath>
+                  </defs>
+                  ${min <= 0 && max >= 0
+                    ? svg`<line x1="0" y1="${zeroY}" x2="${svgW}" y2="${zeroY}" class="zero-line" />`
+                    : ''}
+                  <path
+                    d="${this._buildCurvePath(displayBands, svgW, svgH)}"
+                    class="eq-path"
+                    clip-path="url(#${this._clipId})"
+                  />
+
+                  ${displayBands.map((band, idx) => {
+                    const cx = ((idx + 0.5) / displayBands.length) * svgW;
+                    const val = this._getBandValue(band.entity);
+                    const cy = svgH - ((val - min) / (max - min || 1)) * svgH;
+                    const isDragging = this._draggingIndex === idx;
+
+                    return svg`
+                      <circle
+                        cx="${cx}"
+                        cy="${cy}"
+                        r="${isDragging ? 7 : 5}"
+                        class="eq-node ${isDragging ? 'dragging' : ''}"
+                        @pointerdown=${(e: PointerEvent) => this._onNodePointerDown(idx, e)}
+                      />
+                    `;
+                  })}
+                </svg>
+
+                <div class="faders">
+                  ${displayBands.map((band, idx) => {
+                    const val = this._getBandValue(band.entity);
+                    return html`
+                      <div class="band">
+                        <span class="db">${val > 0 ? `+${val}` : val}</span>
+                        <div class="slider-wrap">
+                          <input
+                            type="range"
+                            aria-label="${band.label} Hz gain"
+                            min="${min}"
+                            max="${max}"
+                            step="${step}"
+                            .value="${String(val)}"
+                            @input=${(e: Event) => this._onInput(idx, displayBands, e)}
+                            @change=${(e: Event) => this._onChange(idx, displayBands, e)}
+                          />
+                        </div>
+                        <span class="freq">${band.label}</span>
+                      </div>
+                    `;
+                  })}
+                </div>
+              `}
         </div>
       </ha-card>
     `;
@@ -540,9 +691,14 @@ export class Tas58xxEqCard extends LitElement {
       font-family: inherit;
       cursor: pointer;
     }
-    .btn:hover,
-    .preset-select:hover {
+    .btn:hover:not(:disabled),
+    .preset-select:hover:not(:disabled) {
       border-color: var(--primary-color);
+    }
+    .btn:disabled,
+    .preset-select:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
     .btn.bypass.active {
       background: var(--primary-color);
@@ -593,12 +749,22 @@ export class Tas58xxEqCard extends LitElement {
     .eq-node.dragging {
       fill: var(--primary-color);
     }
+    .empty-state {
+      padding: 24px 12px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--secondary-text-color);
+      background: var(--secondary-background-color);
+      border-radius: 8px;
+    }
     .faders {
       display: grid;
       grid-auto-flow: column;
-      grid-auto-columns: 1fr;
+      grid-auto-columns: minmax(26px, 1fr);
       gap: 4px;
       align-items: center;
+      overflow-x: auto;
+      padding-bottom: 4px;
     }
     .band {
       display: flex;
