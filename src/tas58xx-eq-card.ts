@@ -22,9 +22,41 @@ export class Tas58xxEqCard extends LitElement {
   @state() private _selectedPreset = '';
   @state() private _draggingIndex: number | null = null;
   @state() private _activeChannel: ChannelMode = 'left';
+  @state() private _popoverOpen = false;
   private _dragMoved = false;
   private _localTimestamps: Record<string, number> = {};
   private readonly _clipId = `eq-clip-${Math.random().toString(36).slice(2, 9)}`;
+
+  public connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener('keydown', this._onKeyDown);
+  }
+
+  public disconnectedCallback(): void {
+    window.removeEventListener('keydown', this._onKeyDown);
+    super.disconnectedCallback();
+  }
+
+  private _onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this._popoverOpen) {
+      this._closePopover();
+    }
+  };
+
+  private _isInlineLayout(): boolean {
+    return this._config?.layout === 'inline';
+  }
+
+  private _openPopover(): void {
+    if (this._isInlineLayout() || this._getDisplayBands().length === 0) return;
+    this._popoverOpen = true;
+  }
+
+  private _closePopover(): void {
+    this._popoverOpen = false;
+    this._draggingIndex = null;
+    this._dragMoved = false;
+  }
 
   public static getConfigElement(): HTMLElement {
     return document.createElement('tas58xx-eq-card-editor');
@@ -44,16 +76,13 @@ export class Tas58xxEqCard extends LitElement {
   }
 
   public getCardSize(): number {
-    return 7;
+    return this._isInlineLayout() ? 7 : 4;
   }
 
   public getGridOptions() {
-    return {
-      columns: 12,
-      min_columns: 6,
-      rows: 6,
-      min_rows: 5,
-    };
+    return this._isInlineLayout()
+      ? { columns: 12, min_columns: 6, rows: 6, min_rows: 5 }
+      : { columns: 12, min_columns: 6, rows: 3, min_rows: 3 };
   }
 
   public setConfig(config: Tas58xxEqConfig): void {
@@ -74,12 +103,15 @@ export class Tas58xxEqCard extends LitElement {
       min: -15,
       max: 15,
       step: 0.5,
+      layout: 'popover',
+      popover_curve: true,
       show_curve: false,
       curve_mode: 'biquad',
       q_factor: 1.41,
       invert_bypass: false,
       ...config,
     };
+    this._popoverOpen = false;
   }
 
   private _isBiAmpMode(): boolean {
@@ -342,6 +374,133 @@ export class Tas58xxEqCard extends LitElement {
     });
   }
 
+  private _renderCurve(
+    displayBands: EqBand[],
+    interactive: boolean,
+    clipId: string,
+    onActivate?: () => void
+  ) {
+    const svgW = 600;
+    const svgH = 120;
+    const { min, max } = this._getGainBounds();
+    const zeroY = svgH - ((0 - min) / (max - min || 1)) * svgH;
+
+    return html`
+      <svg
+        class="curve ${interactive ? 'interactive' : 'preview'}"
+        viewBox="0 0 ${svgW} ${svgH}"
+        preserveAspectRatio="none"
+        role=${onActivate ? 'button' : 'img'}
+        aria-label=${onActivate ? 'Open EQ controls' : 'EQ frequency response'}
+        tabindex=${onActivate ? 0 : -1}
+        @click=${onActivate}
+        @keydown=${onActivate
+          ? (e: KeyboardEvent) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onActivate();
+              }
+            }
+          : undefined}
+        @pointermove=${interactive
+          ? (e: PointerEvent) => this._onSvgPointerMove(displayBands, e)
+          : undefined}
+        @pointerup=${interactive ? () => this._onSvgPointerUp(displayBands) : undefined}
+        @pointercancel=${interactive ? () => this._onSvgPointerUp(displayBands) : undefined}
+      >
+        <defs>
+          <clipPath id="${clipId}">
+            <rect x="0" y="0" width="${svgW}" height="${svgH}" />
+          </clipPath>
+        </defs>
+        ${min <= 0 && max >= 0
+          ? svg`<line x1="0" y1="${zeroY}" x2="${svgW}" y2="${zeroY}" class="zero-line" />`
+          : ''}
+        <path
+          d="${this._buildCurvePath(displayBands, svgW, svgH)}"
+          class="eq-path"
+          clip-path="url(#${clipId})"
+        />
+
+        ${displayBands.map((band, idx) => {
+          const cx = ((idx + 0.5) / displayBands.length) * svgW;
+          const val = this._getBandValue(band.entity);
+          const cy = svgH - ((val - min) / (max - min || 1)) * svgH;
+          const isDragging = interactive && this._draggingIndex === idx;
+
+          return svg`
+            <circle
+              cx="${cx}"
+              cy="${cy}"
+              r="${isDragging ? 7 : 5}"
+              class="eq-node ${isDragging ? 'dragging' : ''}"
+              @pointerdown=${interactive
+                ? (e: PointerEvent) => this._onNodePointerDown(idx, e)
+                : undefined}
+              @lostpointercapture=${interactive
+                ? () => this._onSvgPointerUp(displayBands)
+                : undefined}
+            />
+          `;
+        })}
+      </svg>
+    `;
+  }
+
+  private _renderFaders(displayBands: EqBand[]) {
+    const { min, max, step } = this._getGainBounds();
+    return html`
+      <div class="faders">
+        ${displayBands.map((band, idx) => {
+          const val = this._getBandValue(band.entity);
+          return html`
+            <div class="band">
+              <span class="db">${val > 0 ? `+${val}` : val}</span>
+              <div class="slider-wrap">
+                <input
+                  type="range"
+                  aria-label="${band.label} Hz gain"
+                  min="${min}"
+                  max="${max}"
+                  step="${step}"
+                  .value="${String(val)}"
+                  @input=${(e: Event) => this._onInput(idx, displayBands, e)}
+                  @change=${(e: Event) => this._onChange(idx, displayBands, e)}
+                />
+              </div>
+              <span class="freq">${band.label}</span>
+            </div>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  private _renderPopover(displayBands: EqBand[]) {
+    return html`
+      <div class="popover-backdrop" @click=${this._closePopover}>
+        <div
+          class="popover"
+          role="dialog"
+          aria-modal="true"
+          aria-label="${this._config.title ?? 'TAS58xx Graphic EQ'} controls"
+          @click=${(e: Event) => e.stopPropagation()}
+        >
+          <div class="popover-header">
+            <span class="popover-title">${this._config.title ?? 'TAS58xx Graphic EQ'}</span>
+            <button class="btn popover-close" aria-label="Close" @click=${this._closePopover}>
+              ✕
+            </button>
+          </div>
+          ${this._config.popover_curve !== false
+            ? this._renderCurve(displayBands, true, `${this._clipId}-popover`)
+            : ''}
+          ${this._renderFaders(displayBands)}
+        </div>
+      </div>
+    `;
+  }
+
   private _renderEmptyState() {
     const hasLeft = Boolean(this._config.left_prefix);
     const hasRight = Boolean(this._config.right_prefix);
@@ -381,10 +540,7 @@ export class Tas58xxEqCard extends LitElement {
     const displayBands = this._getDisplayBands();
     const presets = this._config.presets?.length ? this._config.presets : DEFAULT_PRESETS;
     const eqActive = this._isEqActive();
-    const { min, max, step } = this._getGainBounds();
-    const svgW = 600;
-    const svgH = 120;
-    const zeroY = svgH - ((0 - min) / (max - min || 1)) * svgH;
+    const inline = this._isInlineLayout();
 
     return html`
       <ha-card>
@@ -454,76 +610,24 @@ export class Tas58xxEqCard extends LitElement {
         <div class="card-content ${eqActive ? '' : 'dimmed'}">
           ${displayBands.length === 0
             ? this._renderEmptyState()
-            : html`
-                ${this._config.show_curve
-                  ? html`<svg
-                  class="curve"
-                  viewBox="0 0 ${svgW} ${svgH}"
-                  preserveAspectRatio="none"
-                  @pointermove=${(e: PointerEvent) => this._onSvgPointerMove(displayBands, e)}
-                  @pointerup=${() => this._onSvgPointerUp(displayBands)}
-                  @pointercancel=${() => this._onSvgPointerUp(displayBands)}
-                >
-                  <defs>
-                    <clipPath id="${this._clipId}">
-                      <rect x="0" y="0" width="${svgW}" height="${svgH}" />
-                    </clipPath>
-                  </defs>
-                  ${min <= 0 && max >= 0
-                    ? svg`<line x1="0" y1="${zeroY}" x2="${svgW}" y2="${zeroY}" class="zero-line" />`
+            : inline
+              ? html`
+                  ${this._config.show_curve
+                    ? this._renderCurve(displayBands, true, `${this._clipId}-inline`)
                     : ''}
-                  <path
-                    d="${this._buildCurvePath(displayBands, svgW, svgH)}"
-                    class="eq-path"
-                    clip-path="url(#${this._clipId})"
-                  />
-
-                  ${displayBands.map((band, idx) => {
-                    const cx = ((idx + 0.5) / displayBands.length) * svgW;
-                    const val = this._getBandValue(band.entity);
-                    const cy = svgH - ((val - min) / (max - min || 1)) * svgH;
-                    const isDragging = this._draggingIndex === idx;
-
-                    return svg`
-                      <circle
-                        cx="${cx}"
-                        cy="${cy}"
-                        r="${isDragging ? 7 : 5}"
-                        class="eq-node ${isDragging ? 'dragging' : ''}"
-                        @pointerdown=${(e: PointerEvent) => this._onNodePointerDown(idx, e)}
-                        @lostpointercapture=${() => this._onSvgPointerUp(displayBands)}
-                      />
-                    `;
-                  })}
-                </svg>`
-                  : ''}
-
-                <div class="faders">
-                  ${displayBands.map((band, idx) => {
-                    const val = this._getBandValue(band.entity);
-                    return html`
-                      <div class="band">
-                        <span class="db">${val > 0 ? `+${val}` : val}</span>
-                        <div class="slider-wrap">
-                          <input
-                            type="range"
-                            aria-label="${band.label} Hz gain"
-                            min="${min}"
-                            max="${max}"
-                            step="${step}"
-                            .value="${String(val)}"
-                            @input=${(e: Event) => this._onInput(idx, displayBands, e)}
-                            @change=${(e: Event) => this._onChange(idx, displayBands, e)}
-                          />
-                        </div>
-                        <span class="freq">${band.label}</span>
-                      </div>
-                    `;
-                  })}
-                </div>
-              `}
+                  ${this._renderFaders(displayBands)}
+                `
+              : this._renderCurve(
+                  displayBands,
+                  false,
+                  `${this._clipId}-preview`,
+                  () => this._openPopover()
+                )}
         </div>
       </ha-card>
+      ${this._popoverOpen && !inline && displayBands.length > 0
+        ? this._renderPopover(displayBands)
+        : ''}
     `;
   }
 
@@ -622,6 +726,56 @@ export class Tas58xxEqCard extends LitElement {
       margin-bottom: 12px;
       touch-action: none;
       overflow: visible;
+      box-sizing: border-box;
+    }
+    .curve.preview {
+      margin-bottom: 0;
+      cursor: pointer;
+    }
+    .curve.preview .eq-node {
+      cursor: pointer;
+    }
+    .curve.preview:hover {
+      background: var(--secondary-background-color);
+      filter: brightness(1.05);
+    }
+    .popover-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.5);
+    }
+    .popover {
+      width: min(760px, 100%);
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
+      box-sizing: border-box;
+      padding: 16px;
+      border-radius: 12px;
+      background: var(--card-background-color, #1c1c1c);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    }
+    .popover-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .popover-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--primary-text-color);
+    }
+    .popover-close {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      line-height: 1;
     }
     .zero-line {
       stroke: var(--divider-color);

@@ -12,7 +12,8 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 
 ## Features
 
-* **Optional Frequency Response Chart:** Off by default for a compact slider-only card. Enable `show_curve: true` (or the Visual Editor toggle) to drag control nodes directly on the curve—sliders and chart stay synchronized in real time.
+* **Graph-First Popover Layout:** The card defaults to a compact rendered frequency-response graph. Click or tap the graph to open a popover with the band faders and (by default) a live-updating chart that moves with the sliders.
+* **Inline Layout Still Available:** Set `layout: inline` to keep the classic always-visible faders, and optionally `show_curve: true` to drag control nodes directly on an inline curve.
 * **Biquad Summed Response:** Models the overlapping acoustic response of all 15 cascading peaking filters (`curve_mode: biquad`), with an optional `spline` mode.
 * **15-Band Stereo & 30-Band Bi-Amp Support:** Automatically switches to a **L / R / Link** channel bar when `left_prefix` and `right_prefix` are configured (ideal for active 2-way speakers on the Louder Pro).
 * **Hardware A/B Bypass & Reset:** Optional header toggle bound to your ESPHome `switch.*_eq` entity plus a one-tap **Flat** (`0 dB`) reset button.
@@ -21,13 +22,13 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 
 ## Screenshots
 
-Default compact fader-only layout:
+Default graph preview (click to open the fader popover):
+
+![TAS58xx EQ card showing the frequency response graph](docs/screenshots/faders-and-chart.png)
+
+Legacy inline layout with always-visible faders (`layout: inline`):
 
 ![TAS58xx EQ card showing the band faders](docs/screenshots/faders-only.png)
-
-With the optional frequency response chart enabled:
-
-![TAS58xx EQ card showing the band faders and frequency response chart](docs/screenshots/faders-and-chart.png)
 
 ---
 
@@ -139,7 +140,9 @@ bands:
 | `title` | `string` | `TAS58xx Graphic EQ` | Card header title. |
 | `bypass_entity` | `string` | — | Optional `switch` entity to toggle hardware DSP EQ on/off. |
 | `invert_bypass` | `boolean` | `false` | Set `true` if `on` on `bypass_entity` means EQ is bypassed. |
-| `show_curve` | `boolean` | `false` | Show the interactive frequency response chart above the sliders. |
+| `layout` | `string` | `popover` | `popover` shows the graph and opens faders in a popover on click; `inline` shows always-visible faders. |
+| `popover_curve` | `boolean` | `true` | In `popover` layout, include a live-updating chart inside the popover. |
+| `show_curve` | `boolean` | `false` | In `inline` layout, show the interactive frequency response chart above the sliders. |
 | `curve_mode` | `string` | `biquad` | `biquad` (summed peaking filter response) or `spline` (direct curve). |
 | `q_factor` | `number` | `1.41` | Filter Q-factor used when `curve_mode` is `biquad`. |
 | `min` | `number` | `-15` | Minimum gain in dB. |

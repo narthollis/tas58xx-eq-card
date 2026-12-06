@@ -2,7 +2,7 @@ import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { HomeAssistant, LovelaceCardEditor, fireEvent } from 'custom-card-helpers';
 import { extractPrefix, isLikelyEqEntity } from './eq-discovery';
-import { CurveMode, Tas58xxEqConfig } from './types';
+import { CardLayout, CurveMode, Tas58xxEqConfig } from './types';
 
 @customElement('tas58xx-eq-card-editor')
 export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEditor {
@@ -69,6 +69,15 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
 
   private _extractPrefix(entityId: string): string {
     return extractPrefix(entityId);
+  }
+
+  private _getLayout(): CardLayout {
+    return this._config.layout === 'inline' ? 'inline' : 'popover';
+  }
+
+  private _onLayoutChange(layout: CardLayout): void {
+    if (this._getLayout() === layout) return;
+    this._valueChanged({ layout: layout === 'popover' ? undefined : layout });
   }
 
   private _onModeToggle(biAmp: boolean): void {
@@ -226,17 +235,54 @@ export class Tas58xxEqCardEditor extends LitElement implements LovelaceCardEdito
             `
           : ''}
 
-        <!-- Frequency Response Chart Toggle -->
-        <label class="switch-row">
-          <span>Show Frequency Response Chart</span>
-          <ha-switch
-            .checked=${Boolean(this._config.show_curve)}
-            @change=${(e: Event) =>
-              this._valueChanged({
-                show_curve: (e.target as HTMLInputElement).checked || undefined,
-              })}
-          ></ha-switch>
-        </label>
+        <!-- Display Style -->
+        <div class="mode-row">
+          <span class="label">Display Style</span>
+          <div class="segmented">
+            <button
+              type="button"
+              class=${this._getLayout() === 'popover' ? 'active' : ''}
+              @click=${() => this._onLayoutChange('popover')}
+            >
+              Graph + Popover
+            </button>
+            <button
+              type="button"
+              class=${this._getLayout() === 'inline' ? 'active' : ''}
+              @click=${() => this._onLayoutChange('inline')}
+            >
+              Inline Faders
+            </button>
+          </div>
+        </div>
+
+        ${this._getLayout() === 'inline'
+          ? html`
+              <label class="switch-row">
+                <span>Show Frequency Response Chart</span>
+                <ha-switch
+                  .checked=${Boolean(this._config.show_curve)}
+                  @change=${(e: Event) =>
+                    this._valueChanged({
+                      show_curve: (e.target as HTMLInputElement).checked || undefined,
+                    })}
+                ></ha-switch>
+              </label>
+            `
+          : html`
+              <label class="switch-row">
+                <span>Show Live Chart in Popover</span>
+                <ha-switch
+                  .checked=${this._config.popover_curve !== false}
+                  @change=${(e: Event) =>
+                    this._valueChanged({
+                      popover_curve: (e.target as HTMLInputElement).checked
+                        ? undefined
+                        : false,
+                    })}
+                ></ha-switch>
+              </label>
+            `}
 
         <!-- Curve & Gain Settings -->
         <div class="grid-2">

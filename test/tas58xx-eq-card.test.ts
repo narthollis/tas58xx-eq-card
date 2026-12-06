@@ -43,6 +43,15 @@ describe('Tas58xxEqCard', () => {
     expect(customElements.get('tas58xx-eq-card')).toBeDefined();
 
     const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    expect(card.getCardSize()).toBe(4);
+    expect(card.getGridOptions()).toEqual({
+      columns: 12,
+      min_columns: 6,
+      rows: 3,
+      min_rows: 3,
+    });
+
+    card.setConfig({ type: 'custom:tas58xx-eq-card', layout: 'inline' });
     expect(card.getCardSize()).toBe(7);
     expect(card.getGridOptions()).toEqual({
       columns: 12,
@@ -79,7 +88,7 @@ describe('Tas58xxEqCard', () => {
     );
   });
 
-  it('hides the frequency response chart by default and shows it when enabled', async () => {
+  it('shows the graph by default and opens a popover with faders on click', async () => {
     const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
     document.body.appendChild(card);
 
@@ -90,17 +99,62 @@ describe('Tas58xxEqCard', () => {
     });
     await card.updateComplete;
 
+    const preview = card.shadowRoot!.querySelector('svg.curve.preview');
+    expect(preview).not.toBeNull();
+    expect(card.shadowRoot!.querySelectorAll('input[type="range"]').length).toBe(0);
+    expect(card.shadowRoot!.querySelector('.popover')).toBeNull();
+
+    preview!.dispatchEvent(new Event('click', { bubbles: true }));
+    await card.updateComplete;
+
+    expect(card.shadowRoot!.querySelector('.popover')).not.toBeNull();
+    expect(card.shadowRoot!.querySelectorAll('.popover input[type="range"]').length).toBe(1);
+    expect(card.shadowRoot!.querySelectorAll('.popover svg.curve').length).toBe(1);
+
+    const closeBtn = card.shadowRoot!.querySelector<HTMLButtonElement>('.popover-close')!;
+    closeBtn.click();
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelector('.popover')).toBeNull();
+  });
+
+  it('can hide the live popover chart and supports legacy inline layout', async () => {
+    const card = document.createElement('tas58xx-eq-card') as Tas58xxEqCard;
+    document.body.appendChild(card);
+
+    card.hass = makeHass({ 'number.amp_eq_gain_100hz': '0' });
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+      popover_curve: false,
+    });
+    await card.updateComplete;
+
+    card.shadowRoot!.querySelector('svg.curve.preview')!.dispatchEvent(
+      new Event('click', { bubbles: true })
+    );
+    await card.updateComplete;
+    expect(card.shadowRoot!.querySelectorAll('.popover svg.curve').length).toBe(0);
+    expect(card.shadowRoot!.querySelectorAll('.popover input[type="range"]').length).toBe(1);
+
+    card.setConfig({
+      type: 'custom:tas58xx-eq-card',
+      device_prefix: 'number.amp_eq_gain_',
+      layout: 'inline',
+    });
+    await card.updateComplete;
+
     expect(card.shadowRoot!.querySelector('svg.curve')).toBeNull();
     expect(card.shadowRoot!.querySelectorAll('input[type="range"]').length).toBe(1);
 
     card.setConfig({
       type: 'custom:tas58xx-eq-card',
       device_prefix: 'number.amp_eq_gain_',
+      layout: 'inline',
       show_curve: true,
     });
     await card.updateComplete;
 
-    expect(card.shadowRoot!.querySelector('svg.curve')).not.toBeNull();
+    expect(card.shadowRoot!.querySelector('svg.curve.interactive')).not.toBeNull();
   });
 
   it('skips redundant service calls when applying presets/flat and reconciles in willUpdate', async () => {
@@ -118,6 +172,7 @@ describe('Tas58xxEqCard', () => {
     card.setConfig({
       type: 'custom:tas58xx-eq-card',
       device_prefix: 'number.amp_eq_gain_',
+      layout: 'inline',
     });
     await card.updateComplete;
 
@@ -209,6 +264,7 @@ describe('Tas58xxEqCard', () => {
     card.setConfig({
       type: 'custom:tas58xx-eq-card',
       device_prefix: 'number.amp_eq_gain_',
+      layout: 'inline',
       show_curve: true,
     });
     await card.updateComplete;
@@ -250,6 +306,7 @@ describe('Tas58xxEqCard', () => {
     card.setConfig({
       type: 'custom:tas58xx-eq-card',
       device_prefix: 'number.amp_eq_gain_',
+      layout: 'inline',
     });
     await card.updateComplete;
 
@@ -369,6 +426,7 @@ describe('Tas58xxEqCard', () => {
       device_prefix: 'number.amp_eq_gain_',
       bypass_entity: 'switch.amp_eq',
       invert_bypass: true,
+      layout: 'inline',
       show_curve: true,
     });
     await card.updateComplete;
