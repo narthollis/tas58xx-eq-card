@@ -24,11 +24,11 @@ Developed and tested against **Sonocotta Esparagus Louder** and **Esparagus Loud
 
 Default graph preview (click to open the fader popover):
 
-![TAS58xx EQ card showing the frequency response graph](docs/screenshots/faders-and-chart.png)
+![TAS58xx EQ card showing the frequency response graph](docs/screenshots/card.png)
 
-Legacy inline layout with always-visible faders (`layout: inline`):
+Fader popover with the live-updating chart:
 
-![TAS58xx EQ card showing the band faders](docs/screenshots/faders-only.png)
+![TAS58xx EQ card popover showing the band faders and live chart](docs/screenshots/modal.png)
 
 ---
 
