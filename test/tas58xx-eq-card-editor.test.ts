@@ -57,7 +57,7 @@ describe('Tas58xxEqCardEditor', () => {
     });
 
     editor.hass = makeHass();
-    editor.setConfig({ type: 'custom:tas58xx-eq-card' });
+    editor.setConfig({ type: 'custom:tas58xx-eq-card', layout: 'inline' });
     await editor.updateComplete;
 
     const toggle = editor.shadowRoot!.querySelector('ha-switch') as HTMLElement & {
@@ -69,11 +69,48 @@ describe('Tas58xxEqCardEditor', () => {
     toggle.dispatchEvent(new Event('change'));
     expect(onChange).toHaveBeenLastCalledWith({
       type: 'custom:tas58xx-eq-card',
+      layout: 'inline',
       show_curve: true,
     });
 
     toggle.checked = false;
     toggle.dispatchEvent(new Event('change'));
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'custom:tas58xx-eq-card',
+      layout: 'inline',
+    });
+  });
+
+  it('defaults to popover layout and omits the key when toggling back', async () => {
+    const editor = document.createElement('tas58xx-eq-card-editor') as Tas58xxEqCardEditor;
+    document.body.appendChild(editor);
+
+    const onChange = vi.fn();
+    editor.addEventListener('config-changed', (e: Event) => {
+      onChange((e as CustomEvent).detail.config);
+    });
+
+    editor.hass = makeHass();
+    editor.setConfig({ type: 'custom:tas58xx-eq-card' });
+    await editor.updateComplete;
+
+    const layoutButtons = Array.from(
+      editor.shadowRoot!.querySelectorAll('.segmented button')
+    ) as HTMLButtonElement[];
+    const inlineBtn = layoutButtons.find((b) => b.textContent?.trim() === 'Inline Faders')!;
+    const popoverBtn = layoutButtons.find((b) => b.textContent?.trim() === 'Graph + Popover')!;
+    expect(inlineBtn.classList.contains('active')).toBe(false);
+    expect(popoverBtn.classList.contains('active')).toBe(true);
+
+    inlineBtn.click();
+    await editor.updateComplete;
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: 'custom:tas58xx-eq-card',
+      layout: 'inline',
+    });
+
+    popoverBtn.click();
+    await editor.updateComplete;
     expect(onChange).toHaveBeenLastCalledWith({
       type: 'custom:tas58xx-eq-card',
     });
